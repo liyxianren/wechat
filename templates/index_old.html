@@ -1,0 +1,974 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>微信聊天记录总结工具</title>
+    <link href="https://cdn.jsdelivr.net/npm/bootstrap@5.1.3/dist/css/bootstrap.min.css" rel="stylesheet">
+    <link href="https://cdn.jsdelivr.net/npm/bootstrap-icons@1.7.2/font/bootstrap-icons.css" rel="stylesheet">
+    <!-- Markdown渲染支持 -->
+    <script src="https://cdn.jsdelivr.net/npm/marked@4.0.10/marked.min.js"></script>
+    <style>
+        body {
+            background: linear-gradient(135deg, #667eea 0%, #764ba2 100%);
+            min-height: 100vh;
+            margin: 0;
+            font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
+        }
+        .main-container {
+            backdrop-filter: blur(10px);
+            background: rgba(255, 255, 255, 0.95);
+            border-radius: 20px;
+            box-shadow: 0 8px 32px rgba(31, 38, 135, 0.37);
+            height: calc(100vh - 2rem);
+            display: flex;
+            flex-direction: column;
+        }
+        .content-wrapper {
+            display: flex;
+            flex: 1;
+            gap: 20px;
+            min-height: 0;
+        }
+        .query-panel {
+            flex: 0 0 400px;
+            background: rgba(255, 255, 255, 0.7);
+            border-radius: 15px;
+            padding: 20px;
+            overflow-y: auto;
+        }
+        .chat-panel {
+            flex: 1;
+            background: rgba(255, 255, 255, 0.7);
+            border-radius: 15px;
+            display: flex;
+            flex-direction: column;
+            min-height: 0;
+        }
+        .header-title {
+            background: linear-gradient(45deg, #667eea, #764ba2);
+            -webkit-background-clip: text;
+            -webkit-text-fill-color: transparent;
+            background-clip: text;
+        }
+        .status-indicator {
+            width: 12px;
+            height: 12px;
+            border-radius: 50%;
+            display: inline-block;
+            margin-right: 8px;
+        }
+        .status-online { background-color: #28a745; }
+        .status-offline { background-color: #dc3545; }
+        
+        /* 对话样式 */
+        .chat-message {
+            margin-bottom: 1rem;
+            animation: fadeIn 0.3s ease-in;
+        }
+        
+        .chat-message.user {
+            text-align: right;
+        }
+        
+        .chat-message.assistant {
+            text-align: left;
+        }
+        
+        .chat-bubble {
+            display: inline-block;
+            max-width: 80%;
+            padding: 0.75rem 1rem;
+            border-radius: 1rem;
+            word-wrap: break-word;
+        }
+        
+        .chat-bubble.user {
+            background-color: #007bff;
+            color: white;
+        }
+        
+        .chat-bubble.assistant {
+            background-color: #f8f9fa;
+            color: #333;
+            border: 1px solid #dee2e6;
+        }
+        
+        /* Markdown样式 */
+        .chat-bubble .markdown-content {
+            line-height: 1.6;
+        }
+        .chat-bubble .markdown-content h1,
+        .chat-bubble .markdown-content h2,
+        .chat-bubble .markdown-content h3,
+        .chat-bubble .markdown-content h4,
+        .chat-bubble .markdown-content h5,
+        .chat-bubble .markdown-content h6 {
+            margin-top: 1rem;
+            margin-bottom: 0.5rem;
+            font-weight: 600;
+        }
+        .chat-bubble .markdown-content h1 { font-size: 1.5em; }
+        .chat-bubble .markdown-content h2 { font-size: 1.4em; }
+        .chat-bubble .markdown-content h3 { font-size: 1.3em; }
+        .chat-bubble .markdown-content h4 { font-size: 1.2em; }
+        .chat-bubble .markdown-content h5 { font-size: 1.1em; }
+        .chat-bubble .markdown-content h6 { font-size: 1em; }
+        .chat-bubble .markdown-content p {
+            margin-bottom: 1rem;
+        }
+        .chat-bubble .markdown-content ul,
+        .chat-bubble .markdown-content ol {
+            margin-bottom: 1rem;
+            padding-left: 2rem;
+        }
+        .chat-bubble .markdown-content li {
+            margin-bottom: 0.25rem;
+        }
+        .chat-bubble .markdown-content code {
+            background-color: rgba(0, 0, 0, 0.1);
+            padding: 0.2rem 0.4rem;
+            border-radius: 3px;
+            font-family: 'Courier New', monospace;
+        }
+        .chat-bubble .markdown-content pre {
+            background-color: rgba(0, 0, 0, 0.1);
+            padding: 1rem;
+            border-radius: 5px;
+            overflow-x: auto;
+            margin-bottom: 1rem;
+        }
+        .chat-bubble .markdown-content blockquote {
+            border-left: 4px solid #dee2e6;
+            margin: 1rem 0;
+            padding-left: 1rem;
+            color: #6c757d;
+        }
+        .chat-bubble .markdown-content strong {
+            font-weight: 600;
+        }
+        .chat-bubble .markdown-content em {
+            font-style: italic;
+        }
+        
+        .chat-timestamp {
+            font-size: 0.75rem;
+            color: #6c757d;
+            margin-top: 0.25rem;
+        }
+        
+        @keyframes fadeIn {
+            from { opacity: 0; transform: translateY(10px); }
+            to { opacity: 1; transform: translateY(0); }
+        }
+        
+        .typing-indicator {
+            display: none;
+            padding: 1rem;
+            text-align: center;
+            color: #6c757d;
+        }
+        .query-input {
+            border: 2px solid #e9ecef;
+            border-radius: 15px;
+            transition: all 0.3s ease;
+        }
+        .query-input:focus {
+            border-color: #667eea;
+            box-shadow: 0 0 0 0.2rem rgba(102, 126, 234, 0.25);
+        }
+        .submit-btn {
+            background: linear-gradient(45deg, #667eea, #764ba2);
+            border: none;
+            border-radius: 15px;
+            transition: all 0.3s ease;
+        }
+        .submit-btn:hover {
+            transform: translateY(-2px);
+            box-shadow: 0 4px 15px rgba(102, 126, 234, 0.4);
+        }
+        .result-card {
+            border: none;
+            border-radius: 15px;
+            box-shadow: 0 4px 15px rgba(0, 0, 0, 0.1);
+            margin-bottom: 20px;
+        }
+        .chat-container {
+            flex: 1;
+            display: flex;
+            flex-direction: column;
+            padding: 20px;
+            min-height: 0;
+        }
+        .chat-history {
+            flex: 1;
+            overflow-y: auto;
+            border: 1px solid #dee2e6;
+            border-radius: 0.375rem;
+            padding: 1rem;
+            margin-bottom: 1rem;
+            background: white;
+        }
+        .chat-input-area {
+            flex-shrink: 0;
+        }
+        .loading-spinner {
+            border: 4px solid #f3f3f3;
+            border-top: 4px solid #667eea;
+            border-radius: 50%;
+            width: 40px;
+            height: 40px;
+            animation: spin 1s linear infinite;
+        }
+        @keyframes spin {
+            0% { transform: rotate(0deg); }
+            100% { transform: rotate(360deg); }
+        }
+        .example-queries {
+            background: #f8f9fa;
+            border-radius: 10px;
+            padding: 15px;
+            margin-bottom: 20px;
+        }
+        .example-query {
+            color: #667eea;
+            cursor: pointer;
+            text-decoration: none;
+            margin-right: 15px;
+            padding: 5px 10px;
+            border-radius: 20px;
+            background: rgba(102, 126, 234, 0.1);
+            transition: all 0.3s ease;
+        }
+        .example-query:hover {
+            background: rgba(102, 126, 234, 0.2);
+            color: #667eea;
+            text-decoration: none;
+        }
+    </style>
+</head>
+<body>
+    <div class="container py-5">
+        <div class="row justify-content-center">
+            <div class="col-lg-8">
+                <div class="main-container p-4">
+                    <!-- 标题和状态 -->
+                    <div class="text-center mb-4">
+                        <h1 class="header-title mb-3">
+                            <i class="bi bi-chat-dots"></i>
+                            微信聊天记录总结工具
+                        </h1>
+                        
+                        <!-- 账号切换 -->
+                        <div class="mb-3">
+                            <div class="row justify-content-center">
+                                <div class="col-md-6">
+                                    <div class="input-group">
+                                        <span class="input-group-text"><i class="bi bi-person-circle"></i></span>
+                                        <select class="form-select" id="accountSelect">
+                                            <option value="">-- 加载中 --</option>
+                                        </select>
+                                        <button class="btn btn-outline-secondary" type="button" id="switchAccountBtn" onclick="switchAccount()">
+                                            <i class="bi bi-arrow-repeat"></i> 切换
+                                        </button>
+                                    </div>
+                                </div>
+                            </div>
+                        </div>
+                        
+                        <div id="status-display" class="mb-3">
+                            <small class="text-muted">
+                                <span class="status-indicator status-offline" id="chatlog-status"></span>
+                                Chatlog服务
+                                <span class="status-indicator status-offline ms-3" id="deepseek-status"></span>
+                                Deepseek服务
+                                <br>
+                                <span class="text-info">当前账号: <span id="currentAccountName">加载中...</span></span>
+                            </small>
+                        </div>
+                    </div>
+
+                    <!-- 查询表单 -->
+                    <form id="summaryForm">
+                        <div class="row">
+                            <div class="col-md-6">
+                                <div class="mb-3">
+                                    <label for="timeRangeInput" class="form-label">
+                                        <i class="bi bi-calendar-range"></i> 时间范围
+                                    </label>
+                                    <input 
+                                        type="text" 
+                                        class="form-control query-input" 
+                                        id="timeRangeInput" 
+                                        placeholder="2023-01-01~2025-08-01"
+                                        value="2023-01-01~2025-08-01"
+                                        required
+                                    >
+                                    <div class="form-text">
+                                        格式：YYYY-MM-DD~YYYY-MM-DD
+                                    </div>
+                                </div>
+                            </div>
+                            <div class="col-md-6">
+                                <div class="mb-3">
+                                    <label for="contactInput" class="form-label">
+                                        <i class="bi bi-person"></i> 联系人
+                                    </label>
+                                    <input 
+                                        type="text" 
+                                        class="form-control query-input" 
+                                        id="contactInput" 
+                                        placeholder="张昊熙"
+                                        required
+                                    >
+                                    <div class="form-text">
+                                        输入联系人姓名或备注
+                                    </div>
+                                </div>
+                            </div>
+                        </div>
+                        <div class="d-grid">
+                            <button type="submit" class="btn btn-primary submit-btn py-3" id="submitBtn">
+                                <i class="bi bi-magic"></i> 开始分析
+                            </button>
+                        </div>
+                    </form>
+
+                    <!-- 加载状态 -->
+                    <div id="loadingSection" class="text-center py-4" style="display: none;">
+                        <div class="loading-spinner mx-auto mb-3"></div>
+                        <p class="text-muted">正在分析聊天记录，请稍候...</p>
+                    </div>
+
+                    <!-- 结果显示 -->
+                    <div id="resultSection" style="display: none;">
+                        <div class="result-card card mt-4">
+                            <div class="card-header bg-primary text-white">
+                                <h5 class="mb-0">
+                                    <i class="bi bi-file-text"></i> 分析结果
+                                </h5>
+                            </div>
+                            <div class="card-body">
+                                <!-- 基本信息 -->
+                                <div id="basicInfo" class="mb-3">
+                                    <div class="row text-center">
+                                        <div class="col-md-4">
+                                            <div class="bg-light p-2 rounded">
+                                                <strong>时间范围</strong><br>
+                                                <span id="timeRange" class="text-primary"></span>
+                                            </div>
+                                        </div>
+                                        <div class="col-md-4">
+                                            <div class="bg-light p-2 rounded">
+                                                <strong>聊天对象</strong><br>
+                                                <span id="contactName" class="text-primary"></span>
+                                            </div>
+                                        </div>
+                                        <div class="col-md-4">
+                                            <div class="bg-light p-2 rounded">
+                                                <strong>消息数量</strong><br>
+                                                <span id="messageCount" class="text-primary"></span>
+                                            </div>
+                                        </div>
+                                    </div>
+                                </div>
+                                
+                                <!-- 联系人详细信息 -->
+                                <div id="contactDetails" class="mb-3" style="display: none;">
+                                    <h6><i class="bi bi-person-badge"></i> 联系人信息：</h6>
+                                    <div class="bg-light p-3 rounded">
+                                        <div class="row">
+                                            <div class="col-md-6">
+                                                <strong>微信昵称:</strong><br>
+                                                <span id="contactNickName" class="text-info"></span>
+                                            </div>
+                                            <div class="col-md-6">
+                                                <strong>备注名:</strong><br>
+                                                <span id="contactRemark" class="text-info"></span>
+                                            </div>
+                                        </div>
+                                    </div>
+                                </div>
+                                
+                                <!-- 总结内容 -->
+                                <div class="summary-content">
+                                    <h6><i class="bi bi-clipboard-check"></i> AI总结：</h6>
+                                    <div id="summaryContent" class="bg-light p-3 rounded" style="white-space: pre-wrap;"></div>
+                                </div>
+                                
+                                <!-- 对话区域 -->
+                                <div id="chatSection" class="mt-4">
+                                    <h6><i class="bi bi-chat-dots"></i> 智能问答：</h6>
+                                    <div class="card">
+                                        <div class="card-body">
+                                            <!-- 对话历史 -->
+                                            <div id="chatHistory" class="chat-history mb-3" style="max-height: 400px; overflow-y: auto; border: 1px solid #dee2e6; border-radius: 0.375rem; padding: 1rem;">
+                                                <div class="text-muted text-center">开始提问吧！例如：他什么时候约我吃饭？</div>
+                                            </div>
+                                            
+                                            <!-- 输入区域 -->
+                                            <div class="input-group">
+                                                <input type="text" id="chatInput" class="form-control" placeholder="输入你的问题..." maxlength="500">
+                                                <button class="btn btn-primary" type="button" id="sendChatBtn" onclick="sendChatMessage()">
+                                                    <i class="bi bi-send"></i> 发送
+                                                </button>
+                                            </div>
+                                            
+                                            <!-- 提示信息 -->
+                                            <div class="mt-2">
+                                                <small class="text-muted">
+                                                    💡 你可以问："他什么时候约我吃饭？"、"我们聊了什么重要的事？"、"有什么未完成的约定吗？"等
+                                                </small>
+                                            </div>
+                                        </div>
+                                    </div>
+                                </div>
+                            </div>
+                        </div>
+                    </div>
+
+                    <!-- 联系人选择界面 -->
+                    <div id="contactSelectionSection" class="mt-4" style="display: none;">
+                        <div class="card">
+                            <div class="card-header bg-warning text-dark">
+                                <h5 class="mb-0">
+                                    <i class="bi bi-people"></i> 选择联系人
+                                </h5>
+                            </div>
+                            <div class="card-body">
+                                <p class="mb-3">找到多个匹配的联系人，请选择要查询聊天记录的联系人：</p>
+                                <div id="contactList">
+                                    <!-- 联系人列表将在这里动态生成 -->
+                                </div>
+                                <div class="mt-3">
+                                    <button type="button" class="btn btn-primary" id="confirmSelectionBtn" onclick="confirmContactSelection()">
+                                        <i class="bi bi-check-circle"></i> 确认选择
+                                    </button>
+                                    <button type="button" class="btn btn-secondary ms-2" onclick="cancelContactSelection()">
+                                        <i class="bi bi-x-circle"></i> 取消
+                                    </button>
+                                </div>
+                            </div>
+                        </div>
+                    </div>
+
+                    <!-- 错误信息 -->
+                    <div id="errorSection" class="alert alert-danger mt-4" style="display: none;" role="alert">
+                        <h6><i class="bi bi-exclamation-triangle"></i> 处理失败</h6>
+                        <p id="errorMessage" class="mb-0"></p>
+                    </div>
+                </div>
+            </div>
+        </div>
+    </div>
+
+    <script src="https://cdn.jsdelivr.net/npm/bootstrap@5.1.3/dist/js/bootstrap.bundle.min.js"></script>
+    <script>
+        // 页面加载时检查服务状态
+        document.addEventListener('DOMContentLoaded', function() {
+            checkServiceStatus();
+            loadAccounts();
+        });
+
+        // 检查服务状态
+        async function checkServiceStatus() {
+            try {
+                const response = await fetch('/api/status');
+                const data = await response.json();
+                
+                if (data.success) {
+                    updateStatusIndicator('chatlog-status', data.chatlog_available);
+                    updateStatusIndicator('deepseek-status', data.deepseek_available);
+                    document.getElementById('currentAccountName').textContent = data.current_account || '未知账号';
+                } else {
+                    console.error('服务状态检查失败:', data.message);
+                }
+            } catch (error) {
+                console.error('服务状态检查错误:', error);
+            }
+        }
+
+        // 更新状态指示器
+        function updateStatusIndicator(elementId, isOnline) {
+            const element = document.getElementById(elementId);
+            element.className = `status-indicator ${isOnline ? 'status-online' : 'status-offline'}`;
+        }
+
+        // 表单提交处理
+        document.getElementById('summaryForm').addEventListener('submit', async function(e) {
+            e.preventDefault();
+            
+            const timeRange = document.getElementById('timeRangeInput').value.trim();
+            const contact = document.getElementById('contactInput').value.trim();
+            
+            if (!timeRange) {
+                alert('请输入时间范围');
+                return;
+            }
+            
+            if (!contact) {
+                alert('请输入联系人');
+                return;
+            }
+
+            // 构建查询字符串（保持与原有API兼容）
+            const query = `${timeRange}和${contact}的聊天记录`;
+
+            // 显示加载状态
+            showLoading();
+
+            try {
+                const response = await fetch('/api/summary', {
+                    method: 'POST',
+                    headers: {
+                        'Content-Type': 'application/json'
+                    },
+                    body: JSON.stringify({ 
+                        query: query,
+                        timeRange: timeRange,
+                        contact: contact
+                    })
+                });
+
+                const data = await response.json();
+
+                if (data.success) {
+                    showResult(data);
+                } else if (data.need_contact_selection) {
+                    showContactSelection(data);
+                } else {
+                    showError(data.message);
+                }
+            } catch (error) {
+                showError(`网络错误: ${error.message}`);
+            }
+        });
+
+        // 显示加载状态
+        function showLoading() {
+            document.getElementById('loadingSection').style.display = 'block';
+            document.getElementById('resultSection').style.display = 'none';
+            document.getElementById('errorSection').style.display = 'none';
+            document.getElementById('submitBtn').disabled = true;
+        }
+
+        // 显示结果
+        function showResult(data) {
+            document.getElementById('loadingSection').style.display = 'none';
+            document.getElementById('errorSection').style.display = 'none';
+            document.getElementById('submitBtn').disabled = false;
+
+            // 填充基本信息
+            document.getElementById('timeRange').textContent = data.time_range || '未知';
+            document.getElementById('contactName').textContent = 
+                data.contact_info ? (data.contact_info.Remark || data.contact_info.NickName || data.contact_info.UserName) : '未知';
+            document.getElementById('messageCount').textContent = data.chatlog_count + ' 条';
+
+            // 填充联系人详细信息
+            if (data.contact_info) {
+                document.getElementById('contactNickName').textContent = data.contact_info.NickName || '无';
+                document.getElementById('contactRemark').textContent = data.contact_info.Remark || '无';
+                document.getElementById('contactDetails').style.display = 'block';
+            } else {
+                document.getElementById('contactDetails').style.display = 'none';
+            }
+
+            // 填充总结内容
+            document.getElementById('summaryContent').textContent = data.summary;
+
+            // 启动智能对话功能
+            if (data.success && data.chatlog_count > 0) {
+                startChatSession(data);
+            }
+
+            // 显示结果区域
+            document.getElementById('resultSection').style.display = 'block';
+        }
+
+        // 显示错误
+        function showError(message) {
+            document.getElementById('loadingSection').style.display = 'none';
+            document.getElementById('resultSection').style.display = 'none';
+            document.getElementById('contactSelectionSection').style.display = 'none';
+            document.getElementById('submitBtn').disabled = false;
+
+            document.getElementById('errorMessage').textContent = message;
+            document.getElementById('errorSection').style.display = 'block';
+        }
+
+        // 全局变量存储联系人选择相关数据
+        let contactSelectionData = null;
+        
+        // 全局变量存储对话相关数据
+        let currentSessionId = null;
+        let currentChatlogData = null;
+        let currentContactName = null;
+
+        // 显示联系人选择界面
+        function showContactSelection(data) {
+            document.getElementById('loadingSection').style.display = 'none';
+            document.getElementById('resultSection').style.display = 'none';
+            document.getElementById('errorSection').style.display = 'none';
+            document.getElementById('submitBtn').disabled = false;
+
+            // 保存数据供后续使用
+            contactSelectionData = data;
+
+            // 生成联系人列表
+            const contactList = document.getElementById('contactList');
+            contactList.innerHTML = '';
+
+            data.contacts.forEach(contact => {
+                const contactItem = document.createElement('div');
+                contactItem.className = 'form-check mb-2 p-3 border rounded';
+                contactItem.innerHTML = `
+                    <input class="form-check-input" type="radio" name="selectedContact" id="contact_${contact.index}" value="${contact.index}">
+                    <label class="form-check-label w-100" for="contact_${contact.index}">
+                        <div class="row">
+                            <div class="col-md-4">
+                                <strong>昵称:</strong> ${contact.NickName || '无'}
+                            </div>
+                            <div class="col-md-4">
+                                <strong>备注:</strong> ${contact.Remark || '无'}
+                            </div>
+                            <div class="col-md-4">
+                                <strong>微信ID:</strong> ${contact.UserName || '无'}
+                            </div>
+                        </div>
+                        <div class="text-muted mt-1">
+                            显示名称: ${contact.display_name}
+                        </div>
+                    </label>
+                `;
+                contactList.appendChild(contactItem);
+            });
+
+            // 显示联系人选择界面
+            document.getElementById('contactSelectionSection').style.display = 'block';
+        }
+
+        // 确认联系人选择
+        async function confirmContactSelection() {
+            // 防止重复点击
+            const confirmBtn = document.getElementById('confirmSelectionBtn');
+            if (confirmBtn.disabled) {
+                return;
+            }
+            
+            const selectedRadio = document.querySelector('input[name="selectedContact"]:checked');
+            if (!selectedRadio) {
+                alert('请选择一个联系人');
+                return;
+            }
+
+            const contactIndex = parseInt(selectedRadio.value);
+            const timeRange = document.getElementById('timeRangeInput').value.trim();
+            const contactName = document.getElementById('contactInput').value.trim();
+
+            // 禁用按钮防止重复提交
+            confirmBtn.disabled = true;
+            document.querySelector('button[onclick="cancelContactSelection()"]').disabled = true;
+
+            // 显示加载状态
+            showLoading();
+
+            try {
+                // 创建一个带超时的AbortController
+                const controller = new AbortController();
+                const timeoutId = setTimeout(() => controller.abort(), 120000); // 2分钟超时
+
+                const response = await fetch('/api/summary/select-contact', {
+                    method: 'POST',
+                    headers: {
+                        'Content-Type': 'application/json'
+                    },
+                    body: JSON.stringify({
+                        contact_index: contactIndex,
+                        time_range: contactSelectionData.time_range,
+                        original_query: contactSelectionData.original_query,
+                        contact_name: contactName
+                    }),
+                    signal: controller.signal
+                });
+
+                clearTimeout(timeoutId); // 清除超时
+
+                const data = await response.json();
+
+                if (data.success) {
+                    showResult(data);
+                } else {
+                    showError(data.message);
+                }
+            } catch (error) {
+                let errorMessage = `网络错误: ${error.message}`;
+                
+                // 针对不同错误类型给出更友好的提示
+                if (error.name === 'AbortError') {
+                    errorMessage = '请求超时，可能是聊天记录数据量较大，请稍后重试或缩小时间范围';
+                } else if (error.message.includes('ERR_CONNECTION_RESET')) {
+                    errorMessage = '连接被重置，可能是服务器处理大量数据导致，请稍后重试';
+                } else if (error.message.includes('Failed to fetch')) {
+                    errorMessage = '无法连接到服务器，请检查网络连接或联系管理员';
+                }
+                
+                showError(errorMessage);
+            } finally {
+                // 重新启用按钮
+                document.getElementById('confirmSelectionBtn').disabled = false;
+                document.querySelector('button[onclick="cancelContactSelection()"]').disabled = false;
+            }
+        }
+
+        // 取消联系人选择
+        function cancelContactSelection() {
+            document.getElementById('contactSelectionSection').style.display = 'none';
+            document.getElementById('submitBtn').disabled = false;
+            
+            // 重新启用按钮
+            document.getElementById('confirmSelectionBtn').disabled = false;
+            document.querySelector('button[onclick="cancelContactSelection()"]').disabled = false;
+            
+            contactSelectionData = null;
+        }
+
+        // 启动对话会话
+        async function startChatSession(data) {
+            try {
+                // 重置对话界面
+                document.getElementById('chatHistory').innerHTML = '<div class="typing-indicator" id="chatLoading">正在初始化智能对话...</div>';
+                document.getElementById('chatLoading').style.display = 'block';
+                
+                // 获取聊天记录数据
+                const timeRange = data.time_range;
+                const contactName = data.contact_info ? (data.contact_info.Remark || data.contact_info.NickName || '未知联系人') : '未知联系人';
+                
+                // 使用已获取的聊天记录数据
+                currentChatlogData = data.chatlog_data || []; 
+                currentContactName = contactName;
+                
+                // 启动对话
+                const response = await fetch('/api/chat/start', {
+                    method: 'POST',
+                    headers: {
+                        'Content-Type': 'application/json'
+                    },
+                    body: JSON.stringify({
+                        chatlog_data: currentChatlogData,
+                        contact_name: currentContactName
+                    })
+                });
+                
+                const result = await response.json();
+                
+                if (result.success) {
+                    currentSessionId = result.session_id;
+                    
+                    // 显示初始化消息
+                    document.getElementById('chatHistory').innerHTML = '';
+                    addChatMessage('assistant', result.message);
+                    
+                    // 启用输入
+                    document.getElementById('chatInput').disabled = false;
+                    document.getElementById('sendChatBtn').disabled = false;
+                    
+                } else {
+                    document.getElementById('chatHistory').innerHTML = '<div class="text-danger">对话初始化失败: ' + result.message + '</div>';
+                }
+                
+            } catch (error) {
+                document.getElementById('chatHistory').innerHTML = '<div class="text-danger">对话初始化错误: ' + error.message + '</div>';
+            }
+        }
+
+        // 发送聊天消息
+        async function sendChatMessage() {
+            const input = document.getElementById('chatInput');
+            const message = input.value.trim();
+            
+            if (!message || !currentSessionId) {
+                return;
+            }
+            
+            // 禁用输入
+            input.disabled = true;
+            document.getElementById('sendChatBtn').disabled = true;
+            
+            // 显示用户消息
+            addChatMessage('user', message);
+            
+            // 清空输入框
+            input.value = '';
+            
+            // 显示打字指示器
+            const typingDiv = document.createElement('div');
+            typingDiv.id = 'typing';
+            typingDiv.className = 'typing-indicator';
+            typingDiv.style.display = 'block';
+            typingDiv.innerHTML = '🤔 AI正在思考...';
+            document.getElementById('chatHistory').appendChild(typingDiv);
+            scrollChatToBottom();
+            
+            try {
+                const response = await fetch('/api/chat/message', {
+                    method: 'POST',
+                    headers: {
+                        'Content-Type': 'application/json'
+                    },
+                    body: JSON.stringify({
+                        session_id: currentSessionId,
+                        message: message
+                    })
+                });
+                
+                const result = await response.json();
+                
+                // 移除打字指示器
+                const typing = document.getElementById('typing');
+                if (typing) {
+                    typing.remove();
+                }
+                
+                if (result.success) {
+                    // 显示AI回复
+                    addChatMessage('assistant', result.response);
+                } else {
+                    addChatMessage('assistant', '抱歉，处理您的问题时出现错误: ' + result.message);
+                }
+                
+            } catch (error) {
+                // 移除打字指示器
+                const typing = document.getElementById('typing');
+                if (typing) {
+                    typing.remove();
+                }
+                addChatMessage('assistant', '网络错误: ' + error.message);
+            } finally {
+                // 重新启用输入
+                input.disabled = false;
+                document.getElementById('sendChatBtn').disabled = false;
+                input.focus();
+            }
+        }
+
+        // 添加聊天消息到界面
+        function addChatMessage(role, content) {
+            const chatHistory = document.getElementById('chatHistory');
+            const messageDiv = document.createElement('div');
+            messageDiv.className = `chat-message ${role}`;
+            
+            const bubbleDiv = document.createElement('div');
+            bubbleDiv.className = `chat-bubble ${role}`;
+            bubbleDiv.style.whiteSpace = 'pre-wrap';
+            bubbleDiv.textContent = content;
+            
+            const timestampDiv = document.createElement('div');
+            timestampDiv.className = 'chat-timestamp';
+            timestampDiv.textContent = new Date().toLocaleTimeString();
+            
+            messageDiv.appendChild(bubbleDiv);
+            messageDiv.appendChild(timestampDiv);
+            chatHistory.appendChild(messageDiv);
+            
+            scrollChatToBottom();
+        }
+
+        // 滚动到聊天底部
+        function scrollChatToBottom() {
+            const chatHistory = document.getElementById('chatHistory');
+            chatHistory.scrollTop = chatHistory.scrollHeight;
+        }
+
+        // 加载账号列表
+        async function loadAccounts() {
+            try {
+                const response = await fetch('/api/accounts');
+                const data = await response.json();
+                
+                if (data.success) {
+                    const accountSelect = document.getElementById('accountSelect');
+                    accountSelect.innerHTML = '';
+                    
+                    data.accounts.forEach(account => {
+                        const option = document.createElement('option');
+                        option.value = account.key;
+                        option.textContent = account.name;
+                        if (account.is_current) {
+                            option.selected = true;
+                        }
+                        accountSelect.appendChild(option);
+                    });
+                } else {
+                    console.error('加载账号列表失败:', data.message);
+                }
+            } catch (error) {
+                console.error('加载账号错误:', error);
+            }
+        }
+        
+        // 切换账号
+        async function switchAccount() {
+            const accountSelect = document.getElementById('accountSelect');
+            const selectedAccountKey = accountSelect.value;
+            
+            if (!selectedAccountKey) {
+                alert('请选择一个账号');
+                return;
+            }
+            
+            const switchBtn = document.getElementById('switchAccountBtn');
+            const originalText = switchBtn.innerHTML;
+            switchBtn.disabled = true;
+            switchBtn.innerHTML = '<i class="bi bi-hourglass-split"></i> 切换中...';
+            
+            try {
+                const response = await fetch('/api/accounts/switch', {
+                    method: 'POST',
+                    headers: {
+                        'Content-Type': 'application/json'
+                    },
+                    body: JSON.stringify({
+                        account_key: selectedAccountKey
+                    })
+                });
+                
+                const data = await response.json();
+                
+                if (data.success) {
+                    // 切换成功，更新界面
+                    document.getElementById('currentAccountName').textContent = data.current_account;
+                    
+                    // 清空之前的结果
+                    document.getElementById('resultSection').style.display = 'none';
+                    document.getElementById('errorSection').style.display = 'none';
+                    document.getElementById('contactSelectionSection').style.display = 'none';
+                    
+                    // 重新检查服务状态
+                    setTimeout(() => {
+                        checkServiceStatus();
+                    }, 2000);
+                    
+                    alert(`已成功切换到账号: ${data.current_account}`);
+                } else {
+                    alert(`切换失败: ${data.message}`);
+                }
+            } catch (error) {
+                alert(`切换错误: ${error.message}`);
+            } finally {
+                switchBtn.disabled = false;
+                switchBtn.innerHTML = originalText;
+            }
+        }
+        
+        // 回车发送消息
+        document.addEventListener('DOMContentLoaded', function() {
+            document.getElementById('chatInput').addEventListener('keypress', function(e) {
+                if (e.key === 'Enter' && !e.shiftKey) {
+                    e.preventDefault();
+                    sendChatMessage();
+                }
+            });
+        });
+    </script>
+</body>
+</html> 

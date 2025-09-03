@@ -1,0 +1,631 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>今日聊天记录汇总 - 微信聊天记录分析工具</title>
+    <link href="https://cdn.jsdelivr.net/npm/bootstrap@5.1.3/dist/css/bootstrap.min.css" rel="stylesheet">
+    <link href="https://cdn.jsdelivr.net/npm/bootstrap-icons@1.7.2/font/bootstrap-icons.css" rel="stylesheet">
+    <style>
+        body {
+            background: linear-gradient(135deg, #667eea 0%, #764ba2 100%);
+            min-height: 100vh;
+            margin: 0;
+            font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
+        }
+        .main-container {
+            backdrop-filter: blur(10px);
+            background: rgba(255, 255, 255, 0.95);
+            border-radius: 20px;
+            box-shadow: 0 8px 32px rgba(31, 38, 135, 0.37);
+            min-height: calc(100vh - 2rem);
+        }
+        .header-title {
+            background: linear-gradient(45deg, #667eea, #764ba2);
+            -webkit-background-clip: text;
+            -webkit-text-fill-color: transparent;
+            background-clip: text;
+        }
+        .status-indicator {
+            width: 12px;
+            height: 12px;
+            border-radius: 50%;
+            display: inline-block;
+            margin-right: 5px;
+        }
+        .status-online { background-color: #28a745; }
+        .status-offline { background-color: #dc3545; }
+        .status-loading { 
+            background-color: #ffc107; 
+            animation: pulse 1.5s ease-in-out infinite alternate;
+        }
+        
+        @keyframes pulse {
+            from { opacity: 1; }
+            to { opacity: 0.5; }
+        }
+        
+        .action-card {
+            background: rgba(255, 255, 255, 0.8);
+            border: 1px solid rgba(255, 255, 255, 0.3);
+            border-radius: 15px;
+            transition: all 0.3s ease;
+        }
+        .action-card:hover {
+            background: rgba(255, 255, 255, 0.9);
+            transform: translateY(-2px);
+            box-shadow: 0 4px 15px rgba(0, 0, 0, 0.1);
+        }
+        
+        .loading-spinner {
+            display: none;
+            width: 2rem;
+            height: 2rem;
+            border: 3px solid rgba(0,123,255,.3);
+            border-radius: 50%;
+            border-top-color: #007bff;
+            animation: spin 1s ease-in-out infinite;
+        }
+        
+        @keyframes spin {
+            to { transform: rotate(360deg); }
+        }
+        
+        .results-section {
+            display: none;
+        }
+        
+        .message-item {
+            background: rgba(255, 255, 255, 0.7);
+            border-left: 4px solid #007bff;
+            margin-bottom: 0.5rem;
+            transition: all 0.2s ease;
+        }
+        .message-item:hover {
+            background: rgba(255, 255, 255, 0.9);
+            border-left-color: #0056b3;
+        }
+        
+        .message-content {
+            word-break: break-word;
+            white-space: pre-wrap;
+        }
+        
+        .stats-card {
+            background: linear-gradient(45deg, rgba(102, 126, 234, 0.1), rgba(118, 75, 162, 0.1));
+            border: 1px solid rgba(102, 126, 234, 0.2);
+        }
+        
+        .contact-stat {
+            background: rgba(255, 255, 255, 0.6);
+            border-radius: 10px;
+            padding: 0.75rem;
+            margin-bottom: 0.5rem;
+            transition: all 0.2s ease;
+        }
+        .contact-stat:hover {
+            background: rgba(255, 255, 255, 0.8);
+            transform: scale(1.02);
+        }
+        
+        .progress-bar {
+            transition: width 0.3s ease;
+        }
+        
+        .nav-pills .nav-link {
+            border-radius: 25px;
+            margin-right: 0.5rem;
+        }
+        
+        .nav-pills .nav-link.active {
+            background: linear-gradient(45deg, #667eea, #764ba2);
+        }
+        
+        .date-selector {
+            background: rgba(255, 255, 255, 0.9);
+            border: 2px solid rgba(102, 126, 234, 0.3);
+            border-radius: 10px;
+        }
+        .date-selector:focus {
+            border-color: #667eea;
+            box-shadow: 0 0 0 0.2rem rgba(102, 126, 234, 0.25);
+        }
+        
+        .export-options {
+            background: rgba(255, 255, 255, 0.8);
+            border-radius: 15px;
+            padding: 1rem;
+        }
+    </style>
+</head>
+<body>
+    <div class="container-fluid p-3">
+        <div class="main-container p-4">
+            <!-- 标题栏 -->
+            <div class="d-flex justify-content-between align-items-center mb-4">
+                <div>
+                    <h1 class="header-title mb-1">📱 今日聊天记录汇总</h1>
+                    <p class="text-muted mb-0">获取指定日期的所有微信聊天记录</p>
+                </div>
+                <div class="d-flex align-items-center">
+                    <span class="status-indicator" id="serviceStatus"></span>
+                    <span id="serviceStatusText">检查中...</span>
+                    <a href="/" class="btn btn-outline-primary ms-3">
+                        <i class="bi bi-house"></i> 返回主页
+                    </a>
+                </div>
+            </div>
+
+            <!-- 操作面板 -->
+            <div class="row mb-4">
+                <div class="col-md-4">
+                    <div class="action-card p-4">
+                        <h5 class="mb-3"><i class="bi bi-calendar3"></i> 查询设置</h5>
+                        
+                        <!-- 日期选择 -->
+                        <div class="mb-3">
+                            <label for="dateInput" class="form-label">选择日期</label>
+                            <input type="date" class="form-control date-selector" id="dateInput">
+                        </div>
+                        
+                        <!-- 格式选择 -->
+                        <div class="mb-3">
+                            <label class="form-label">输出格式</label>
+                            <div class="form-check">
+                                <input class="form-check-input" type="radio" name="format" id="formatJson" value="json" checked>
+                                <label class="form-check-label" for="formatJson">
+                                    JSON 格式（适合分析）
+                                </label>
+                            </div>
+                            <div class="form-check">
+                                <input class="form-check-input" type="radio" name="format" id="formatText" value="text">
+                                <label class="form-check-label" for="formatText">
+                                    纯文本格式（适合阅读）
+                                </label>
+                            </div>
+                        </div>
+                        
+                        <!-- 高级选项 -->
+                        <div class="mb-3">
+                            <div class="form-check">
+                                <input class="form-check-input" type="checkbox" id="saveFile">
+                                <label class="form-check-label" for="saveFile">
+                                    保存到文件
+                                </label>
+                            </div>
+                        </div>
+                        
+                        <!-- 操作按钮 -->
+                        <button class="btn btn-primary w-100" id="fetchBtn">
+                            <i class="bi bi-download"></i> 获取聊天记录
+                        </button>
+                        <div class="text-center mt-2">
+                            <div class="loading-spinner" id="loadingSpinner"></div>
+                        </div>
+                    </div>
+                </div>
+                
+                <div class="col-md-8">
+                    <!-- 统计信息 -->
+                    <div class="stats-card p-4 mb-3" id="statsSection" style="display: none;">
+                        <h5 class="mb-3"><i class="bi bi-bar-chart"></i> 统计信息</h5>
+                        <div class="row">
+                            <div class="col-md-3">
+                                <div class="text-center">
+                                    <h3 class="text-primary mb-1" id="totalMessages">0</h3>
+                                    <small class="text-muted">总消息数</small>
+                                </div>
+                            </div>
+                            <div class="col-md-3">
+                                <div class="text-center">
+                                    <h3 class="text-success mb-1" id="totalContacts">0</h3>
+                                    <small class="text-muted">对话人数</small>
+                                </div>
+                            </div>
+                            <div class="col-md-3">
+                                <div class="text-center">
+                                    <h3 class="text-info mb-1" id="targetDate">-</h3>
+                                    <small class="text-muted">查询日期</small>
+                                </div>
+                            </div>
+                            <div class="col-md-3">
+                                <div class="text-center">
+                                    <h3 class="text-warning mb-1" id="processingTime">-</h3>
+                                    <small class="text-muted">处理耗时</small>
+                                </div>
+                            </div>
+                        </div>
+                    </div>
+                    
+                    <!-- 进度显示 -->
+                    <div class="progress mb-3" id="progressSection" style="display: none; height: 30px;">
+                        <div class="progress-bar progress-bar-striped progress-bar-animated" 
+                             id="progressBar" role="progressbar" style="width: 0%">
+                            <span id="progressText">准备中...</span>
+                        </div>
+                    </div>
+                </div>
+            </div>
+
+            <!-- 结果显示区域 -->
+            <div class="results-section" id="resultsSection">
+                <!-- 选项卡导航 -->
+                <ul class="nav nav-pills mb-3" id="resultTabs">
+                    <li class="nav-item">
+                        <a class="nav-link active" id="overview-tab" href="#overview" role="tab">
+                            <i class="bi bi-pie-chart"></i> 概览
+                        </a>
+                    </li>
+                    <li class="nav-item">
+                        <a class="nav-link" id="messages-tab" href="#messages" role="tab">
+                            <i class="bi bi-chat-dots"></i> 消息记录
+                        </a>
+                    </li>
+                    <li class="nav-item">
+                        <a class="nav-link" id="export-tab" href="#export" role="tab">
+                            <i class="bi bi-download"></i> 导出选项
+                        </a>
+                    </li>
+                </ul>
+
+                <!-- 选项卡内容 -->
+                <div class="tab-content">
+                    <!-- 概览选项卡 -->
+                    <div class="tab-pane fade show active" id="overview">
+                        <div class="row">
+                            <div class="col-md-12">
+                                <h5 class="mb-3">对话分布</h5>
+                                <div id="contactStats" class="row">
+                                    <!-- 动态生成的联系人统计 -->
+                                </div>
+                            </div>
+                        </div>
+                    </div>
+                    
+                    <!-- 消息记录选项卡 -->
+                    <div class="tab-pane fade" id="messages">
+                        <div class="d-flex justify-content-between align-items-center mb-3">
+                            <h5 class="mb-0">详细消息记录</h5>
+                            <div>
+                                <button class="btn btn-sm btn-outline-secondary" id="toggleTimeFormat">
+                                    <i class="bi bi-clock"></i> 时间格式
+                                </button>
+                                <button class="btn btn-sm btn-outline-primary" id="scrollToTop">
+                                    <i class="bi bi-arrow-up"></i> 回到顶部
+                                </button>
+                            </div>
+                        </div>
+                        <div id="messageList" style="max-height: 600px; overflow-y: auto;">
+                            <!-- 动态生成的消息列表 -->
+                        </div>
+                    </div>
+                    
+                    <!-- 导出选项卡 -->
+                    <div class="tab-pane fade" id="export">
+                        <div class="export-options">
+                            <h5 class="mb-3"><i class="bi bi-download"></i> 导出选项</h5>
+                            <div class="row">
+                                <div class="col-md-6">
+                                    <h6>快速导出</h6>
+                                    <button class="btn btn-outline-primary me-2 mb-2" id="exportJson">
+                                        <i class="bi bi-filetype-json"></i> 导出JSON
+                                    </button>
+                                    <button class="btn btn-outline-success me-2 mb-2" id="exportText">
+                                        <i class="bi bi-file-text"></i> 导出文本
+                                    </button>
+                                </div>
+                                <div class="col-md-6">
+                                    <h6>自定义链接</h6>
+                                    <div class="input-group mb-2">
+                                        <input type="text" class="form-control" id="apiUrl" readonly>
+                                        <button class="btn btn-outline-secondary" id="copyUrl">
+                                            <i class="bi bi-clipboard"></i> 复制
+                                        </button>
+                                    </div>
+                                    <small class="text-muted">可以直接访问此链接获取数据</small>
+                                </div>
+                            </div>
+                        </div>
+                    </div>
+                </div>
+            </div>
+        </div>
+    </div>
+
+    <script src="https://cdn.jsdelivr.net/npm/bootstrap@5.1.3/dist/js/bootstrap.bundle.min.js"></script>
+    <script>
+        // 全局变量
+        let currentData = null;
+        let startTime = null;
+        
+        // DOM元素
+        const dateInput = document.getElementById('dateInput');
+        const fetchBtn = document.getElementById('fetchBtn');
+        const loadingSpinner = document.getElementById('loadingSpinner');
+        const progressSection = document.getElementById('progressSection');
+        const progressBar = document.getElementById('progressBar');
+        const progressText = document.getElementById('progressText');
+        const statsSection = document.getElementById('statsSection');
+        const resultsSection = document.getElementById('resultsSection');
+        const serviceStatus = document.getElementById('serviceStatus');
+        const serviceStatusText = document.getElementById('serviceStatusText');
+        
+        // 初始化
+        document.addEventListener('DOMContentLoaded', function() {
+            // 设置默认日期为今天
+            const today = new Date().toISOString().split('T')[0];
+            dateInput.value = today;
+            
+            // 检查服务状态
+            checkServiceStatus();
+            
+            // 绑定事件
+            fetchBtn.addEventListener('click', fetchDailyMessages);
+            
+            // 选项卡切换
+            document.querySelectorAll('#resultTabs a').forEach(tab => {
+                tab.addEventListener('click', function(e) {
+                    e.preventDefault();
+                    switchTab(this);
+                });
+            });
+            
+            // 导出按钮
+            document.getElementById('exportJson').addEventListener('click', () => exportData('json'));
+            document.getElementById('exportText').addEventListener('click', () => exportData('text'));
+            document.getElementById('copyUrl').addEventListener('click', copyApiUrl);
+            document.getElementById('scrollToTop').addEventListener('click', () => {
+                document.getElementById('messageList').scrollTop = 0;
+            });
+        });
+        
+        // 检查服务状态
+        async function checkServiceStatus() {
+            try {
+                const response = await fetch('/api/status');
+                const data = await response.json();
+                
+                if (data.success && data.chatlog_available) {
+                    serviceStatus.className = 'status-indicator status-online';
+                    serviceStatusText.textContent = '服务在线';
+                } else {
+                    serviceStatus.className = 'status-indicator status-offline';
+                    serviceStatusText.textContent = '服务离线';
+                }
+            } catch (error) {
+                serviceStatus.className = 'status-indicator status-offline';
+                serviceStatusText.textContent = '连接失败';
+            }
+        }
+        
+        // 获取今日消息
+        async function fetchDailyMessages() {
+            const selectedDate = dateInput.value;
+            const format = document.querySelector('input[name="format"]:checked').value;
+            const saveFile = document.getElementById('saveFile').checked;
+            
+            if (!selectedDate) {
+                alert('请选择日期');
+                return;
+            }
+            
+            // 显示加载状态
+            fetchBtn.disabled = true;
+            loadingSpinner.style.display = 'block';
+            progressSection.style.display = 'block';
+            statsSection.style.display = 'none';
+            resultsSection.style.display = 'none';
+            
+            startTime = Date.now();
+            updateProgress(10, '正在获取会话列表...');
+            
+            try {
+                const params = new URLSearchParams({
+                    date: selectedDate,
+                    format: 'json', // 总是先获取JSON用于展示
+                    limit: 1000,
+                    save: saveFile.toString()
+                });
+                
+                updateProgress(30, '正在获取聊天记录...');
+                
+                const response = await fetch(`/api/daily-messages?${params}`);
+                
+                if (!response.ok) {
+                    throw new Error(`HTTP ${response.status}: ${response.statusText}`);
+                }
+                
+                updateProgress(70, '正在处理数据...');
+                
+                const result = await response.json();
+                
+                if (result.success) {
+                    currentData = result.data;
+                    updateProgress(100, '处理完成');
+                    displayResults(result.data);
+                } else {
+                    throw new Error(result.message || '获取失败');
+                }
+                
+            } catch (error) {
+                console.error('获取失败:', error);
+                alert(`获取失败: ${error.message}`);
+                progressSection.style.display = 'none';
+            } finally {
+                fetchBtn.disabled = false;
+                loadingSpinner.style.display = 'none';
+                setTimeout(() => {
+                    progressSection.style.display = 'none';
+                }, 2000);
+            }
+        }
+        
+        // 更新进度条
+        function updateProgress(percent, text) {
+            progressBar.style.width = percent + '%';
+            progressText.textContent = text;
+        }
+        
+        // 显示结果
+        function displayResults(data) {
+            const endTime = Date.now();
+            const processingTime = ((endTime - startTime) / 1000).toFixed(1) + 's';
+            
+            // 更新统计信息
+            document.getElementById('totalMessages').textContent = data.total_messages.toLocaleString();
+            document.getElementById('totalContacts').textContent = data.total_contacts;
+            document.getElementById('targetDate').textContent = data.date;
+            document.getElementById('processingTime').textContent = processingTime;
+            
+            // 显示统计和结果区域
+            statsSection.style.display = 'block';
+            resultsSection.style.display = 'block';
+            
+            // 生成联系人统计
+            generateContactStats(data.stats);
+            
+            // 生成消息列表
+            generateMessageList(data.messages);
+            
+            // 生成API链接
+            generateApiUrl();
+            
+            // 滚动到结果区域
+            resultsSection.scrollIntoView({ behavior: 'smooth' });
+        }
+        
+        // 生成联系人统计
+        function generateContactStats(stats) {
+            const container = document.getElementById('contactStats');
+            container.innerHTML = '';
+            
+            Object.entries(stats).forEach(([key, stat]) => {
+                const col = document.createElement('div');
+                col.className = 'col-md-6 col-lg-4 mb-3';
+                
+                const maxCount = Math.max(...Object.values(stats).map(s => s.count));
+                const percentage = (stat.count / maxCount * 100).toFixed(1);
+                
+                col.innerHTML = `
+                    <div class="contact-stat">
+                        <div class="d-flex justify-content-between align-items-center mb-1">
+                            <span class="fw-bold">${stat.talker_name}</span>
+                            <span class="badge ${stat.type === 'chatroom' ? 'bg-success' : 'bg-primary'}">
+                                ${stat.type === 'chatroom' ? '群聊' : '好友'}
+                            </span>
+                        </div>
+                        <div class="d-flex justify-content-between align-items-center mb-2">
+                            <small class="text-muted">${stat.talker_id}</small>
+                            <span class="fw-bold text-primary">${stat.count} 条</span>
+                        </div>
+                        <div class="progress" style="height: 4px;">
+                            <div class="progress-bar" style="width: ${percentage}%"></div>
+                        </div>
+                    </div>
+                `;
+                
+                container.appendChild(col);
+            });
+        }
+        
+        // 生成消息列表
+        function generateMessageList(messages) {
+            const container = document.getElementById('messageList');
+            container.innerHTML = '';
+            
+            if (messages.length === 0) {
+                container.innerHTML = '<div class="text-center text-muted p-4">没有找到消息记录</div>';
+                return;
+            }
+            
+            messages.forEach((msg, index) => {
+                const messageDiv = document.createElement('div');
+                messageDiv.className = 'message-item p-3 rounded mb-2';
+                
+                const time = new Date(msg.time).toLocaleString('zh-CN');
+                const senderName = msg.isSelf ? '我' : (msg.senderName || msg.sender || 'Unknown');
+                const chatroom = msg.isChatRoom ? `[${msg.talkerName}]` : '';
+                
+                messageDiv.innerHTML = `
+                    <div class="d-flex justify-content-between align-items-start mb-1">
+                        <span class="fw-bold text-primary">${senderName} ${chatroom}</span>
+                        <small class="text-muted">${time}</small>
+                    </div>
+                    <div class="message-content">${msg.content || '[多媒体消息]'}</div>
+                `;
+                
+                container.appendChild(messageDiv);
+            });
+        }
+        
+        // 生成API链接
+        function generateApiUrl() {
+            const selectedDate = dateInput.value;
+            const format = document.querySelector('input[name="format"]:checked').value;
+            const saveFile = document.getElementById('saveFile').checked;
+            
+            const params = new URLSearchParams({
+                date: selectedDate,
+                format: format,
+                limit: 1000,
+                save: saveFile.toString()
+            });
+            
+            const url = `${window.location.origin}/api/daily-messages?${params}`;
+            document.getElementById('apiUrl').value = url;
+        }
+        
+        // 切换选项卡
+        function switchTab(clickedTab) {
+            // 移除所有active状态
+            document.querySelectorAll('#resultTabs .nav-link').forEach(tab => {
+                tab.classList.remove('active');
+            });
+            document.querySelectorAll('.tab-pane').forEach(pane => {
+                pane.classList.remove('show', 'active');
+            });
+            
+            // 添加active状态到点击的选项卡
+            clickedTab.classList.add('active');
+            const targetPane = document.querySelector(clickedTab.getAttribute('href'));
+            targetPane.classList.add('show', 'active');
+        }
+        
+        // 导出数据
+        async function exportData(format) {
+            if (!currentData) {
+                alert('没有可导出的数据');
+                return;
+            }
+            
+            const selectedDate = dateInput.value;
+            const params = new URLSearchParams({
+                date: selectedDate,
+                format: format,
+                limit: 1000,
+                save: 'true'
+            });
+            
+            const url = `/api/daily-messages?${params}`;
+            window.open(url, '_blank');
+        }
+        
+        // 复制API链接
+        function copyApiUrl() {
+            const urlInput = document.getElementById('apiUrl');
+            urlInput.select();
+            document.execCommand('copy');
+            
+            const btn = document.getElementById('copyUrl');
+            const originalText = btn.innerHTML;
+            btn.innerHTML = '<i class="bi bi-check"></i> 已复制';
+            setTimeout(() => {
+                btn.innerHTML = originalText;
+            }, 2000);
+        }
+        
+        // 定期检查服务状态
+        setInterval(checkServiceStatus, 30000);
+    </script>
+</body>
+</html>
