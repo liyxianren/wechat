@@ -15,6 +15,7 @@ import requests
 # 获取项目根目录（当前脚本所在目录）
 PROJECT_ROOT = os.path.dirname(os.path.abspath(__file__))
 
+
 app = Flask(__name__)
 app.config.from_object(Config)
 
@@ -24,14 +25,19 @@ chatlog_process = None
 # 初始化首次配置服务
 setup_service = FirstTimeSetupService()
 
-def start_chatlog_service(account_config=None):
-    """启动chatlog服务"""
+def start_chatlog_service(account_config=None, skip_decrypt=False):
+    """启动chatlog服务
+
+    Args:
+        account_config: 账号配置，如果为None则使用当前激活账号
+        skip_decrypt: 是否跳过解密过程（用于性能优化）
+    """
     global chatlog_process
-    
+
     # 使用指定账号或当前激活账号
     if account_config is None:
         account_config = AccountManager.get_current_account()
-    
+
     # 如果没有可用账号，返回False
     if account_config is None:
         print("没有可用的微信账号配置，跳过Chatlog服务启动")
@@ -44,57 +50,81 @@ def start_chatlog_service(account_config=None):
     os.makedirs(work_dir, exist_ok=True)
     
     try:
-        # 先尝试解密数据
-        print("  解密微信数据...")
-        
-        # 删除旧的工作目录，避免0KB文件干扰
-        if os.path.exists(work_dir):
-            import shutil
-            shutil.rmtree(work_dir)
-            print(f"  已清理旧工作目录: {work_dir}")
-        
-        # 重新创建工作目录
-        os.makedirs(work_dir, exist_ok=True)
-        
         # 使用项目根目录下的chatlog.exe
         chatlog_exe = os.path.join(PROJECT_ROOT, 'chatlog.exe')
-        
-        decrypt_result = subprocess.run([
-            chatlog_exe, 'decrypt',
-            '-k', account_config['key'],
-            '-d', account_config['data_dir'],
-            '-w', work_dir,
-            '-v', '4',
-            '-p', 'windows',
-            '--debug'
-        ], capture_output=True, text=True, timeout=60)
-        
-        if decrypt_result.returncode == 0:
-            # 验证解密结果 - 检查关键文件是否有内容
-            db_storage_dir = os.path.join(work_dir, 'db_storage')
-            message_dir = os.path.join(db_storage_dir, 'message')
-            
-            if os.path.exists(message_dir):
-                message_files = [f for f in os.listdir(message_dir) if f.endswith('.db')]
-                valid_files = []
-                
-                for file in message_files:
-                    file_path = os.path.join(message_dir, file)
-                    if os.path.getsize(file_path) > 0:
-                        valid_files.append(f"{file}({os.path.getsize(file_path)}bytes)")
-                
-                if valid_files:
-                    print(f"decrypt success - 验证通过: {len(valid_files)}个有效文件")
-                    print(f"  有效文件: {', '.join(valid_files[:3])}...")
+
+        # 检查是否需要解密数据
+        if not skip_decrypt:
+            # 先尝试解密数据
+            print("  解密微信数据...")
+
+            # 删除旧的工作目录，避免0KB文件干扰
+            if os.path.exists(work_dir):
+                import shutil
+                shutil.rmtree(work_dir)
+                print(f"  已清理旧工作目录: {work_dir}")
+
+            # 重新创建工作目录
+            os.makedirs(work_dir, exist_ok=True)
+
+            decrypt_result = subprocess.run([
+                chatlog_exe, 'decrypt',
+                '-k', account_config['key'],
+                '-d', account_config['data_dir'],
+                '-w', work_dir,
+                '-v', '4',
+                '-p', 'windows',
+                '--debug'
+            ], capture_output=True, text=True, timeout=60)
+
+            if decrypt_result.returncode == 0:
+                # 验证解密结果 - 检查关键文件是否有内容
+                db_storage_dir = os.path.join(work_dir, 'db_storage')
+                message_dir = os.path.join(db_storage_dir, 'message')
+
+                if os.path.exists(message_dir):
+                    message_files = [f for f in os.listdir(message_dir) if f.endswith('.db')]
+                    valid_files = []
+
+                    for file in message_files:
+                        file_path = os.path.join(message_dir, file)
+                        if os.path.getsize(file_path) > 0:
+                            valid_files.append(f"{file}({os.path.getsize(file_path)}bytes)")
+
+                    if valid_files:
+                        print(f"decrypt success - 验证通过: {len(valid_files)}个有效文件")
+                        print(f"  有效文件: {', '.join(valid_files[:3])}...")
+                    else:
+                        print("decrypt failed: 解密文件都是0KB")
+                        return False
                 else:
-                    print("decrypt failed: 解密文件都是0KB")
+                    print("decrypt failed: 未找到message目录")
                     return False
             else:
-                print("decrypt failed: 未找到message目录")
+                print(f"decrypt failed: {decrypt_result.stderr}")
                 return False
         else:
-            print(f"decrypt failed: {decrypt_result.stderr}")
-            return False
+            print("  跳过解密过程（数据已存在）...")
+
+            # 快速验证工作目录是否存在且有效
+            if not os.path.exists(work_dir):
+                print("  工作目录不存在，需要重新解密")
+                return False
+
+            db_storage_dir = os.path.join(work_dir, 'db_storage')
+            message_dir = os.path.join(db_storage_dir, 'message')
+
+            if not os.path.exists(message_dir):
+                print("  消息目录不存在，需要重新解密")
+                return False
+
+            # 快速验证文件
+            message_files = [f for f in os.listdir(message_dir) if f.endswith('.db')]
+            if not message_files:
+                print("  没有找到消息数据库文件，需要重新解密")
+                return False
+
+            print(f"  验证通过: {len(message_files)}个数据库文件")
         
         # 启动HTTP服务
         print("  启动 HTTP 服务...")
@@ -112,7 +142,7 @@ def start_chatlog_service(account_config=None):
         for i in range(30):  # 最多等待30秒
             time.sleep(1)
             try:
-                response = requests.get('http://localhost:5030/api/v1/contact', timeout=2)
+                response = requests.get('http://localhost:5030/api/v1/contact', params={'format': 'json', 'limit': 1000}, timeout=2)
                 if response.status_code == 200:
                     print(f"  [OK] HTTP 服务启动成功 (第{i+1}秒)")
                     
@@ -504,38 +534,219 @@ def get_sessions():
             'message': f'获取会话失败：{str(e)}'
         }), 500
 
+
 @app.route('/api/daily-summary', methods=['POST'])
 def get_daily_summary():
     """
-    获取每日聊天总结
+    每日总结 - 基于DeepSeek的智能聊天记录分析
     请求格式：
     {
-        "date": "2025-09-02"  // 可选，默认为今天
+        "date": "2025-09-03"  // 可选，默认为今天
     }
     """
     try:
         data = request.get_json() or {}
         target_date = data.get('date', '').strip()
-        
+
         # 验证日期格式（如果提供了日期）
         if target_date:
             import re
             if not re.match(r'^\d{4}-\d{2}-\d{2}$', target_date):
                 return jsonify({
                     'success': False,
-                    'message': '日期格式错误，请使用 YYYY-MM-DD 格式，如：2025-09-02'
+                    'message': '日期格式错误，请使用 YYYY-MM-DD 格式，如：2025-09-03'
                 }), 400
-        
-        # 生成每日总结
-        result = summary_service.get_daily_summary(target_date if target_date else None)
-        
-        return jsonify(result)
-        
+
+        # 获取指定日期的聊天记录文本
+        chatlog_text = get_chatlog_text_for_date(target_date)
+
+        if not chatlog_text:
+            return jsonify({
+                'success': False,
+                'message': f'{target_date} 没有找到聊天记录'
+            }), 404
+
+        # 使用DeepSeek生成智能总结
+        summary_result = generate_daily_summary_with_deepseek(chatlog_text, target_date)
+
+        return jsonify(summary_result)
+
     except Exception as e:
-        return jsonify({
+                    return jsonify({
+                'success': False,
+                'message': f'生成每日总结失败：{str(e)}'
+            }), 500
+
+def get_chatlog_text_for_date(target_date=None):
+    """
+    获取指定日期的聊天记录文本（优化版本）
+    """
+    try:
+        from datetime import datetime
+
+        if target_date is None:
+            target_date = datetime.now().strftime('%Y-%m-%d')
+
+        print(f"[INFO] 获取 {target_date} 的聊天记录用于每日总结...")
+
+        # 优化：直接调用Chatlog API获取数据，避免Flask路由循环
+        import requests
+
+        # 设置较短的超时时间，避免长时间等待
+        response = requests.get(
+            'http://localhost:5030/api/v1/session',
+            params={'format': 'json', 'limit': 100},
+            timeout=5  # 缩短超时时间
+        )
+
+        if response.status_code != 200:
+            print(f"[WARNING] Chatlog服务暂时不可用，跳过每日总结生成")
+            return None
+
+        # 快速验证是否有会话数据
+        sessions_data = response.json()
+        if isinstance(sessions_data, dict) and 'items' in sessions_data:
+            sessions = sessions_data['items']
+        else:
+            sessions = sessions_data if isinstance(sessions_data, list) else []
+
+        if not sessions:
+            print(f"[INFO] {target_date} 没有找到聊天会话")
+            return f"{target_date} 当日没有聊天记录"
+
+        # 只获取前50条消息，避免处理过多数据
+        print(f"[INFO] 找到 {len(sessions)} 个会话，开始获取消息...")
+
+        # 提取前5个活跃的对话者
+        talker_ids = []
+        for session in sessions[:50]:  # 只处理前50个会话
+            talker_id = session.get('userName')
+            if talker_id and talker_id not in talker_ids:
+                talker_ids.append(talker_id)
+                if len(talker_ids) >= 5:  # 最多处理5个对话者
+                    break
+
+        if not talker_ids:
+            return f"{target_date} 没有有效的对话记录"
+
+        # 获取前5个对话者的消息
+        all_messages = []
+        for talker_id in talker_ids[:3]:  # 只处理前3个对话者
+            try:
+                messages_response = requests.get(
+                    'http://localhost:5030/api/v1/chatlog',
+                    params={
+                        'time': target_date,
+                        'talker': talker_id,
+                        'format': 'json',
+                        'limit': 20  # 每个对话者最多20条消息
+                    },
+                    timeout=3  # 更短的超时
+                )
+
+                if messages_response.status_code == 200:
+                    messages = messages_response.json()
+                    if isinstance(messages, list):
+                        all_messages.extend(messages[:10])  # 每个对话者最多10条
+
+            except Exception as e:
+                print(f"[WARNING] 获取对话者 {talker_id} 消息失败: {e}")
+                continue
+
+        # 生成简化的文本摘要
+        if all_messages:
+            text_lines = [f"=== {target_date} 聊天记录摘要 ==="]
+            text_lines.append(f"共找到 {len(all_messages)} 条消息")
+
+            # 按对话者分组统计
+            talker_stats = {}
+            for msg in all_messages:
+                talker = msg.get('talker', '未知')
+                if talker not in talker_stats:
+                    talker_stats[talker] = 0
+                talker_stats[talker] += 1
+
+            text_lines.append("对话统计:")
+            for talker, count in talker_stats.items():
+                text_lines.append(f"  {talker}: {count} 条消息")
+
+            return '\n'.join(text_lines)
+        else:
+            return f"{target_date} 没有找到有效的消息记录"
+
+    except requests.exceptions.Timeout:
+        print(f"[WARNING] Chatlog服务响应超时，跳过每日总结生成")
+        return None
+    except Exception as e:
+        print(f"[ERROR] 获取聊天记录文本失败: {e}")
+        return None
+
+def generate_daily_summary_with_deepseek(chatlog_text, date):
+    """
+    使用DeepSeek生成详细的每日总结
+    """
+    try:
+        # 构建详细的prompt
+        prompt = f"""请你作为一名专业的聊天记录分析师，对以下{date}的聊天记录进行详细分析和总结。
+
+# 分析任务
+请提供以下几个维度的详细分析：
+
+## 1. 聊天概况
+- 当日活跃联系人数量和主要聊天对象
+- 聊天频率和时段分布
+- 消息总量统计
+
+## 2. 内容主题分析
+- 主要讨论的话题和主题
+- 重要的信息交换和决策讨论
+- 情感表达和关系互动
+
+## 3. 关键信息提取
+- 重要的约定、计划和待办事项
+- 工作相关的讨论和进展
+- 个人生活的重要事件
+
+## 4. 洞察与建议
+- 当日聊天中的关键洞察
+- 可能的行动建议
+- 关系维护建议
+
+## 5. 总结评价
+- 当日聊天质量评估
+- 沟通效率分析
+- 整体印象总结
+
+# 聊天记录
+{chatlog_text}
+
+请用markdown格式输出详细的分析报告，重点突出重要信息和关键洞察。"""
+
+        # 调用DeepSeek服务
+        deepseek_response = deepseek_service.generate_summary(prompt)
+
+        if deepseek_response and 'success' in deepseek_response and deepseek_response['success']:
+            return {
+                'success': True,
+                'date': date,
+                'summary': deepseek_response.get('summary', ''),
+                'message': f'成功生成 {date} 的每日总结',
+                'generated_by': 'DeepSeek AI'
+            }
+        else:
+            return {
+                'success': False,
+                'message': 'AI总结生成失败',
+                'date': date
+            }
+
+    except Exception as e:
+        return {
             'success': False,
-            'message': f'生成每日总结失败：{str(e)}'
-        }), 500
+            'message': f'AI总结生成异常: {str(e)}',
+            'date': date
+        }
+
 
 @app.route('/api/daily-messages', methods=['GET'])
 def get_daily_messages():
@@ -569,205 +780,271 @@ def get_daily_messages():
             target_date = datetime.now().strftime('%Y-%m-%d')
         
         print(f"[INFO] 获取 {target_date} 的所有聊天记录...")
-        
+
+        # 添加全局超时保护（Windows兼容版本）
+        import time as time_module
+
+        start_processing_time = time_module.time()
+        max_processing_time = 60  # 最大处理时间60秒
+
         # 步骤1: 获取所有会话
-        sessions_response = requests.get('http://localhost:5030/api/v1/session', 
+        sessions_response = requests.get('http://localhost:5030/api/v1/session',
                                        params={'format': 'json', 'limit': 1000}, timeout=10)
-        
+
         if sessions_response.status_code != 200:
             return jsonify({
                 'success': False,
                 'message': f'获取会话列表失败: HTTP {sessions_response.status_code}'
             }), 500
-        
+
         # 解析会话数据
-        try:
-            sessions_data = sessions_response.json()
-            if isinstance(sessions_data, dict) and 'items' in sessions_data:
-                sessions = sessions_data['items']
+            try:
+                sessions_data = sessions_response.json()
+                if isinstance(sessions_data, dict) and 'items' in sessions_data:
+                    sessions = sessions_data['items']
+                else:
+                    sessions = sessions_data if isinstance(sessions_data, list) else []
+            except:
+                return jsonify({
+                    'success': False,
+                    'message': '会话数据解析失败'
+                }), 500
+
+            if not sessions:
+                return jsonify({
+                    'success': True,
+                    'data': {
+                        'date': target_date,
+                        'total_messages': 0,
+                        'total_contacts': 0,
+                        'messages': [],
+                        'stats': {}
+                    },
+                    'message': f'{target_date} 没有聊天记录'
+                })
+
+            print(f"[INFO] 找到 {len(sessions)} 个会话")
+
+            # 提取所有对话者ID
+            talker_ids = []
+            for session in sessions:
+                talker_id = session.get('userName')
+                if talker_id and talker_id not in talker_ids:
+                    talker_ids.append(talker_id)
+
+            # 步骤2: 分批获取消息（优化版本）
+            all_messages = []
+            batch_size = 5  # 减少每批处理数量，避免Chatlog服务过载
+            total_batches = (len(talker_ids) + batch_size - 1) // batch_size
+
+            print(f"[INFO] 开始分批处理，共 {total_batches} 批，每批最多 {batch_size} 个对话者")
+
+            for i in range(0, len(talker_ids), batch_size):
+                # 检查处理时间，如果超过限制就提前结束
+                elapsed_time = time_module.time() - start_processing_time
+                if elapsed_time > max_processing_time * 0.8:  # 80%时间限制时提前结束
+                    print(f"[WARNING] 处理时间已超过 {max_processing_time * 0.8:.1f} 秒，提前结束处理")
+                    break
+
+                batch_talkers = talker_ids[i:i + batch_size]
+                batch_num = i // batch_size + 1
+
+                print(f"[INFO] 处理第 {batch_num}/{total_batches} 批 ({len(batch_talkers)} 个对话者)...")
+
+                # 批次间添加延迟，避免Chatlog服务过载
+                if batch_num > 1:
+                    import time
+                    time.sleep(1)  # 批次间延迟1秒
+                    print(f"[INFO] 批次间延迟1秒...")
+
+                # 获取这批对话者的消息
+                talkers_str = ','.join(batch_talkers)
+
+                # 为每个批次设置重试机制
+                max_retries = 3
+                retry_delay = 2
+
+                for retry in range(max_retries):
+                    try:
+                        print(f"[INFO] 批次 {batch_num} 第{retry + 1}次尝试获取数据...")
+
+                        # 缩短超时时间，避免长时间阻塞
+                        messages_response = requests.get('http://localhost:5030/api/v1/chatlog',
+                                                       params={
+                                                           'time': target_date,
+                                                           'talker': talkers_str,
+                                                           'format': 'json',
+                                                           'limit': 50,  # 减少单次请求的数据量
+                                                           'offset': 0   # 只获取最新的消息
+                                                       }, timeout=10)  # 缩短超时时间
+
+                        if messages_response.status_code == 200:
+                            try:
+                                messages = messages_response.json()
+                                if isinstance(messages, list) and messages:
+                                    all_messages.extend(messages[:20])  # 每批最多20条消息
+                                    print(f"[INFO] 批次 {batch_num} 成功获取到 {len(messages[:20])} 条消息 (总计: {len(all_messages)})")
+                                    break  # 成功获取，跳出重试循环
+                                else:
+                                    print(f"[WARNING] 批次 {batch_num} 返回空数据")
+                                    break
+                            except ValueError as e:
+                                print(f"[ERROR] 批次 {batch_num} JSON解析失败: {e}")
+                                if retry == max_retries - 1:
+                                    break
+                                continue
+                        else:
+                            print(f"[WARNING] 批次 {batch_num} 请求失败: HTTP {messages_response.status_code}")
+                            if retry == max_retries - 1:
+                                break
+                            continue
+
+                    except requests.exceptions.Timeout:
+                        print(f"[WARNING] 批次 {batch_num} 第{retry + 1}次超时 ({10}s)")
+                        if retry < max_retries - 1:
+                            print(f"[INFO] {retry_delay}秒后重试...")
+                            time.sleep(retry_delay)
+                            retry_delay *= 1.5  # 指数退避
+                        else:
+                            print(f"[ERROR] 批次 {batch_num} 重试{max_retries}次后仍然失败")
+                            break
+
+                    except requests.exceptions.ConnectionError as e:
+                        print(f"[ERROR] 批次 {batch_num} 连接失败: {e}")
+                        if retry < max_retries - 1:
+                            print(f"[INFO] {retry_delay}秒后重试...")
+                            time.sleep(retry_delay)
+                            retry_delay *= 1.5
+                        else:
+                            print(f"[ERROR] 批次 {batch_num} 连接失败，重试{max_retries}次后放弃")
+                            break
+
+                    except Exception as e:
+                        print(f"[ERROR] 批次 {batch_num} 处理异常: {e}")
+                        break
+
+                # 如果当前批次失败，继续处理下一批
+                if len(all_messages) >= 100:  # 如果已经收集到足够的消息，就提前结束
+                    print(f"[INFO] 已收集到 {len(all_messages)} 条消息，提前结束处理")
+                    break
+
+            # 步骤3: 按时间排序消息（只对少量消息排序）
+            if len(all_messages) <= 200:  # 只对少量消息进行排序
+                print(f"[INFO] 排序 {len(all_messages)} 条消息...")
+                all_messages.sort(key=lambda x: x.get('seq', 0))
             else:
-                sessions = sessions_data if isinstance(sessions_data, list) else []
-        except:
-            return jsonify({
-                'success': False,
-                'message': '会话数据解析失败'
-            }), 500
-        
-        if not sessions:
-            return jsonify({
-                'success': True,
-                'data': {
-                    'date': target_date,
-                    'total_messages': 0,
-                    'total_contacts': 0,
-                    'messages': [],
-                    'stats': {}
-                },
-                'message': f'{target_date} 没有聊天记录'
-            })
-        
-        print(f"[INFO] 找到 {len(sessions)} 个会话")
-        
-        # 提取所有对话者ID
-        talker_ids = []
-        for session in sessions:
-            talker_id = session.get('userName')
-            if talker_id and talker_id not in talker_ids:
-                talker_ids.append(talker_id)
-        
-        # 步骤2: 分批获取消息
-        all_messages = []
-        batch_size = 20  # 每批处理20个对话者，避免URL过长
-        total_batches = (len(talker_ids) + batch_size - 1) // batch_size
-        
-        for i in range(0, len(talker_ids), batch_size):
-            batch_talkers = talker_ids[i:i + batch_size]
-            batch_num = i // batch_size + 1
-            
-            print(f"[INFO] 处理第 {batch_num}/{total_batches} 批 ({len(batch_talkers)} 个对话者)...")
-            
-            # 获取这批对话者的消息
-            talkers_str = ','.join(batch_talkers)
-            
-            offset = 0
-            while True:
-                try:
-                    messages_response = requests.get('http://localhost:5030/api/v1/chatlog',
-                                                   params={
-                                                       'time': target_date,
-                                                       'talker': talkers_str,
-                                                       'format': 'json',
-                                                       'limit': limit,
-                                                       'offset': offset
-                                                   }, timeout=30)
-                    
-                    if messages_response.status_code != 200:
-                        print(f"[WARNING] 批次 {batch_num} 偏移 {offset} 请求失败: HTTP {messages_response.status_code}")
-                        break
-                    
-                    messages = messages_response.json()
-                    if not messages or len(messages) == 0:
-                        break
-                    
-                    all_messages.extend(messages)
-                    print(f"[INFO] 批次 {batch_num} 获取到 {len(messages)} 条消息 (总计: {len(all_messages)})")
-                    
-                    # 如果返回的消息数少于limit，说明没有更多消息了
-                    if len(messages) < limit:
-                        break
-                    
-                    offset += limit
-                    
-                except requests.RequestException as e:
-                    print(f"[ERROR] 批次 {batch_num} 请求异常: {e}")
-                    break
-                except Exception as e:
-                    print(f"[ERROR] 批次 {batch_num} 处理异常: {e}")
-                    break
-        
-        # 步骤3: 按时间排序消息
-        print(f"[INFO] 排序 {len(all_messages)} 条消息...")
-        all_messages.sort(key=lambda x: x.get('seq', 0))
-        
-        # 步骤4: 统计信息
-        talker_stats = {}
-        for msg in all_messages:
-            talker = msg.get('talker', 'Unknown')
-            talker_name = msg.get('talkerName', talker)
-            is_chatroom = msg.get('isChatRoom', False)
-            key = f"{talker_name}({talker})"
-            
-            if key not in talker_stats:
-                talker_stats[key] = {
-                    'count': 0,
-                    'type': 'chatroom' if is_chatroom else 'friend',
-                    'talker_id': talker,
-                    'talker_name': talker_name
-                }
-            talker_stats[key]['count'] += 1
-        
-        # 按消息数量排序
-        sorted_stats = dict(sorted(talker_stats.items(), key=lambda x: x[1]['count'], reverse=True))
-        
-        # 准备返回数据
-        result_data = {
-            'date': target_date,
-            'total_messages': len(all_messages),
-            'total_contacts': len(talker_stats),
-            'messages': all_messages,
-            'stats': sorted_stats
-        }
-        
-        # 步骤5: 根据format参数返回不同格式
-        if format_type == 'text':
-            # 生成纯文本格式
-            text_lines = []
-            text_lines.append(f"=== {target_date} 聊天记录汇总 ===\n")
-            text_lines.append(f"总消息数: {len(all_messages)}")
-            text_lines.append(f"对话人数: {len(talker_stats)}\n")
-            
-            text_lines.append("消息分布:")
-            for talker_key, stats in sorted_stats.items():
-                text_lines.append(f"  {stats['talker_name']}: {stats['count']} 条")
-            
-            text_lines.append(f"\n=== 详细消息记录 ===\n")
-            
+                print(f"[INFO] 消息数量过多 ({len(all_messages)})，跳过排序以提高性能")
+
+            # 步骤4: 统计信息（优化版本）
+            talker_stats = {}
+            max_stats_entries = 50  # 限制统计条目数量
+
             for msg in all_messages:
-                time_str = msg.get('time', '')
-                sender_name = msg.get('senderName', msg.get('sender', 'Unknown'))
-                talker_name = msg.get('talkerName', msg.get('talker', ''))
-                content = msg.get('content', '')
+                talker = msg.get('talker', 'Unknown')
+                talker_name = msg.get('talkerName', talker)
                 is_chatroom = msg.get('isChatRoom', False)
-                is_self = msg.get('isSelf', False)
-                
-                sender_prefix = "我" if is_self else sender_name
-                chatroom_suffix = f" [{talker_name}]" if is_chatroom else ""
-                
-                line = f"{time_str} {sender_prefix}{chatroom_suffix}: {content}"
-                text_lines.append(line)
-            
-            # 文本格式返回
-            response_text = '\n'.join(text_lines)
-            
-            if save_file:
-                # 保存到文件
-                filename = f"chatlog_all_{target_date}.txt"
-                try:
-                    with open(filename, 'w', encoding='utf-8') as f:
-                        f.write(response_text)
-                    print(f"[INFO] 文本文件已保存: {filename}")
-                except Exception as e:
-                    print(f"[ERROR] 保存文件失败: {e}")
-            
-            from flask import Response
-            return Response(response_text, mimetype='text/plain; charset=utf-8')
-        
-        else:
-            # JSON格式返回
-            if save_file:
-                # 保存到JSON文件
-                filename = f"chatlog_all_{target_date}.json"
-                try:
-                    import json
-                    with open(filename, 'w', encoding='utf-8') as f:
-                        json.dump(result_data, f, ensure_ascii=False, indent=2)
-                    print(f"[INFO] JSON文件已保存: {filename}")
-                    result_data['saved_to_file'] = filename
-                except Exception as e:
-                    print(f"[ERROR] 保存JSON文件失败: {e}")
-            
-            return jsonify({
-                'success': True,
-                'data': result_data,
-                'message': f'成功获取 {target_date} 的 {len(all_messages)} 条聊天记录'
-            })
-        
+                key = f"{talker_name}({talker})"
+
+                if key not in talker_stats:
+                    if len(talker_stats) >= max_stats_entries:
+                        # 如果统计条目过多，跳过剩余的统计
+                        print(f"[INFO] 统计条目过多 ({len(talker_stats)})，跳过剩余统计")
+                        break
+                    talker_stats[key] = {
+                        'count': 0,
+                        'type': 'chatroom' if is_chatroom else 'friend',
+                        'talker_id': talker,
+                        'talker_name': talker_name
+                    }
+                talker_stats[key]['count'] += 1
+
+            # 按消息数量排序（只对少量数据排序）
+            if len(talker_stats) <= 20:
+                sorted_stats = dict(sorted(talker_stats.items(), key=lambda x: x[1]['count'], reverse=True))
+            else:
+                # 对于大量数据，直接使用原始顺序
+                sorted_stats = talker_stats
+                print(f"[INFO] 统计数据过多 ({len(talker_stats)})，使用原始顺序")
+
+            # 准备返回数据
+            result_data = {
+                'date': target_date,
+                'total_messages': len(all_messages),
+                'total_contacts': len(talker_stats),
+                'messages': all_messages,
+                'stats': sorted_stats
+            }
+
+            # 步骤5: 根据format参数返回不同格式
+            if format_type == 'text':
+                # 生成纯文本格式
+                text_lines = []
+                text_lines.append(f"=== {target_date} 聊天记录汇总 ===\n")
+                text_lines.append(f"总消息数: {len(all_messages)}")
+                text_lines.append(f"对话人数: {len(talker_stats)}\n")
+
+                text_lines.append("消息分布:")
+                for talker_key, stats in sorted_stats.items():
+                    text_lines.append(f"  {stats['talker_name']}: {stats['count']} 条")
+
+                text_lines.append(f"\n=== 详细消息记录 ===\n")
+
+                for msg in all_messages:
+                    time_str = msg.get('time', '')
+                    sender_name = msg.get('senderName', msg.get('sender', 'Unknown'))
+                    talker_name = msg.get('talkerName', msg.get('talker', ''))
+                    content = msg.get('content', '')
+                    is_chatroom = msg.get('isChatRoom', False)
+                    is_self = msg.get('isSelf', False)
+
+                    sender_prefix = "我" if is_self else sender_name
+                    chatroom_suffix = f" [{talker_name}]" if is_chatroom else ""
+
+                    line = f"{time_str} {sender_prefix}{chatroom_suffix}: {content}"
+                    text_lines.append(line)
+
+                # 文本格式返回
+                response_text = '\n'.join(text_lines)
+
+                if save_file:
+                    # 保存到文件
+                    filename = f"chatlog_all_{target_date}.txt"
+                    try:
+                        with open(filename, 'w', encoding='utf-8') as f:
+                            f.write(response_text)
+                        print(f"[INFO] 文本文件已保存: {filename}")
+                    except Exception as e:
+                        print(f"[ERROR] 保存文件失败: {e}")
+
+                from flask import Response
+                return Response(response_text, mimetype='text/plain; charset=utf-8')
+
+            else:
+                # JSON格式返回
+                if save_file:
+                    # 保存到JSON文件
+                    filename = f"chatlog_all_{target_date}.json"
+                    try:
+                        import json
+                        with open(filename, 'w', encoding='utf-8') as f:
+                            json.dump(result_data, f, ensure_ascii=False, indent=2)
+                        print(f"[INFO] JSON文件已保存: {filename}")
+                        result_data['saved_to_file'] = filename
+                    except Exception as e:
+                        print(f"[ERROR] 保存JSON文件失败: {e}")
+
+                return jsonify({
+                    'success': True,
+                    'data': result_data,
+                    'message': f'成功获取 {target_date} 的 {len(all_messages)} 条聊天记录'
+                })
     except Exception as e:
         print(f"[ERROR] 获取今日消息失败: {e}")
         return jsonify({
             'success': False,
             'message': f'获取今日消息失败：{str(e)}'
         }), 500
+
 
 @app.route('/api/daily-contacts', methods=['GET'])
 def get_daily_contacts():
@@ -1088,6 +1365,34 @@ def switch_account():
             'message': f'切换账号失败：{str(e)}'
         }), 500
 
+@app.route('/api/system/restart', methods=['POST'])
+def restart_system():
+    """
+    重启系统服务
+    """
+    try:
+        from flask import request
+
+        # 停止同步服务
+        if sync_service.running:
+            print("[RESTART] 停止同步服务...")
+            sync_service.stop()
+
+        # 停止Chatlog服务
+        print("[RESTART] 停止Chatlog服务...")
+        stop_chatlog_service()
+
+        return jsonify({
+            'success': True,
+            'message': '系统服务已停止，请手动重启应用程序'
+        })
+
+    except Exception as e:
+        return jsonify({
+            'success': False,
+            'message': f'重启失败: {str(e)}'
+        }), 500
+
 @app.route('/api/accounts/add', methods=['POST'])
 def add_account():
     """
@@ -1378,28 +1683,31 @@ if __name__ == '__main__':
         if not status['deepseek_service']:
             print("警告：Deepseek服务不可用，请检查API密钥配置")
         
-        # 自动启动微信数据同步服务 - 暂时禁用避免服务冲突
-        # if status['chatlog_service']:
-        #     print("[SYNC] 启动微信数据自动同步服务...")
-        #     try:
-        #         # 设置10分钟同步间隔
-        #         sync_service.set_sync_interval(10)
-        #         # 启动同步服务
-        #         if sync_service.start():
-        #             print("[OK] 微信数据自动同步服务已启动（每10分钟同步一次）")
-        #         else:
-        #             print("[WARNING] 微信数据同步服务启动失败，将手动模式运行")
-        #     except Exception as e:
-        #         print(f"[WARNING] 启动同步服务异常: {e}")
-        print("[INFO] 自动同步服务已禁用，避免与HTTP服务冲突")
+        # 自动启动微信数据同步服务 - 现在支持HTTP服务重启
+        if status['chatlog_service']:
+            print("[SYNC] 启动微信数据自动同步服务...")
+            try:
+                # 设置10分钟同步间隔
+                sync_service.set_sync_interval(10)
+                # 启动同步服务
+                if sync_service.start():
+                    print("[OK] 微信数据自动同步服务已启动（每10分钟同步一次，会自动重启HTTP服务）")
+                else:
+                    print("[WARNING] 微信数据同步服务启动失败，将手动模式运行")
+            except Exception as e:
+                print(f"[WARNING] 启动同步服务异常: {e}")
+        else:
+            print("[INFO] Chatlog服务未运行，跳过自动同步服务启动")
         
         try:
-            # 正常模式可以启用部分调试功能，但仍禁用重载避免意外冲突
+            # 优化Flask配置以提高稳定性
             app.run(
-                host=Config.APP_HOST, 
-                port=Config.APP_PORT, 
-                debug=True,
-                use_reloader=False  # 即使正常模式也禁用重载，避免意外的配置冲突
+                host=Config.APP_HOST,
+                port=Config.APP_PORT,
+                debug=False,  # 禁用调试模式
+                use_reloader=False,
+                threaded=True,  # 启用多线程支持
+                processes=1  # 单进程避免资源竞争
             )
         except KeyboardInterrupt:
             print("\n[INFO] 应用已停止")

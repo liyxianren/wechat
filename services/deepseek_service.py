@@ -163,13 +163,49 @@ class DeepseekService:
         # 使用统一的API调用方法
         return self._call_deepseek_api_with_messages(messages)
     
+    def generate_summary(self, prompt: str) -> dict:
+        """
+        生成AI总结（用于每日总结功能）
+        Args:
+            prompt: 完整的提示词（包含系统提示和用户查询）
+        Returns:
+            包含success和summary的字典
+        """
+        if not self.api_key:
+            return {
+                'success': False,
+                'message': '未配置Deepseek API密钥'
+            }
+
+        try:
+            # 将完整的prompt作为用户消息，使用通用系统提示
+            system_prompt = "你是一个专业的聊天记录分析师，擅长分析和总结聊天记录。请用markdown格式输出详细的分析报告。"
+            response = self._call_deepseek_api(system_prompt, prompt)
+
+            if response and response.strip():
+                return {
+                    'success': True,
+                    'summary': response.strip()
+                }
+            else:
+                return {
+                    'success': False,
+                    'message': 'AI返回内容为空'
+                }
+
+        except Exception as e:
+            return {
+                'success': False,
+                'message': f'AI总结生成失败: {str(e)}'
+            }
+
     def check_api_status(self) -> bool:
         """
         检查Deepseek API是否可用
         """
         if not self.api_key or not self.api_key.strip():
             return False
-            
+
         try:
             # 发送一个简单的测试请求
             test_messages = [
